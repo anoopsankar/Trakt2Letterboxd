@@ -1,46 +1,96 @@
-
 # Trakt2Letterboxd
-This is a simple cross-platform script to export your movies from Trakt to Letterboxd.
 
-## What you'll need
+This project exports a user's Trakt movie history and ratings into
+Letterboxd-ready CSV files. It can run locally or automatically every Sunday in
+GitHub Actions.
 
-- **Python 3.x** — if you don't have it, download and install it from the [official Python website](https://www.python.org/downloads/). The default options during installation are fine.
-- The **Trakt2Letterboxd.py** file — download it from this page by clicking the green **Code** button above, then **Download ZIP**, and unzip it somewhere easy to find like your Desktop.
+## Automated sync
 
-## How to run it
+The workflow:
 
-1. Open your terminal (on Mac, search for **Terminal** in Spotlight; on Windows, search for **Command Prompt**).
-2. Navigate to the folder where you put the script. For example, if it's on your Desktop:
-   - **Mac:** `cd ~/Desktop/Trakt2Letterboxd`
-   - **Windows:** `cd %USERPROFILE%\Desktop\Trakt2Letterboxd`
-3. Run the script with: `python3 Trakt2Letterboxd.py`
+- Reads movie history from the user's **public Trakt profile**.
+- Reads public movie ratings and merges the latest rating onto every matching
+  watch event.
+- Uses the public Trakt API request without a private account login.
+- Excludes non-movie records defensively.
+- Splits exports into CSV files below Letterboxd's 1 MB import limit.
+- Dismisses Letterboxd's visible consent dialog before selecting and importing a file.
+- Supports Letterboxd's current `Import Titles` link as well as the older
+  `Import <number> films` confirmation button.
+- Uploads the files to Letterboxd using injected session, CSRF, and Cloudflare
+  clearance cookies.
+- Keeps the CSVs attached as a seven-day `letterboxd-ready-csvs` artifact.
 
-## Connecting your Trakt account
+Follow [`SETUP.md`](SETUP.md) for the complete configuration walkthrough. The
+important Trakt requirement is to make the profile public and add only
+`TRAKT_USERNAME` to the repository secrets. The supplied public Client ID is
+already the default used by the script and workflow.
 
-The first time you run the script, it will ask you to connect your Trakt account. It will print a URL and a short code, something like this:
+## Local usage
 
+Requirements:
+
+- Python 3.x
+- A public Trakt profile
+- Letterboxd session and CSRF cookies (plus `cf_clearance`) if uploading locally
+
+Install dependencies and create a local environment file from the template:
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env and set TRAKT_USERNAME and, when uploading, the Letterboxd cookies.
 ```
-Go to https://trakt.tv/activate on your web browser and enter the below user code there:
 
-ABCD1234
+Export history only:
+
+```bash
+python Trakt2Letterboxd.py --skip-upload
 ```
 
-Just open that URL in your browser, enter the code shown, and approve the connection. Come back to the terminal and the script will continue automatically.
+Export and upload using the same `.env` values:
 
-Your login is saved locally so you won't need to do this every time.
+```bash
+python Trakt2Letterboxd.py
+```
 
-## What you get
+Uploads always use headed Chromium. For a local upload, run:
 
-Two CSV files will be created in the same folder as the script:
+```bash
+python Trakt2Letterboxd.py
+```
 
-- **trakt-exported-history.csv** — all the movies you've watched on Trakt.
-- **trakt-exported-watchlist.csv** — all the movies on your Trakt watchlist.
+The local headed browser pauses after an upload failure so its page can be
+inspected before it closes. The Trakt HTTP requests and all Playwright waits use
+a 15-second timeout. Scheduled GitHub Actions runs use the same headed Chromium
+inside an Xvfb virtual display because Letterboxd's Cloudflare verification
+rejects the detectable headless browser; the workflow remains unattended and
+does not open a real display. There is no headless upload mode.
 
-To import them into Letterboxd, go to [letterboxd.com/import](https://letterboxd.com/import/) and upload the files there.
+The script loads `.env` automatically when run locally. Values explicitly set in
+the shell take precedence, so CI and one-off overrides continue to work. Keep
+`.env` private; it is ignored by Git.
 
-## Need help?
+The optional `TRAKT_CLIENT_ID` environment variable can override the supplied
+default when a different public API key is intentionally required.
 
-If you need more help running Python scripts, check these guides: [Windows](https://docs.python.org/3/faq/windows.html) and [MacOS](https://docs.python.org/3/using/mac.html). (Folks on Linux, you should already know what you're doing!). If nothing works, please feel free to raise a GitHub issue and I will try my best to guide you.
+## Output
 
-## Note
-The script has now been updated to the new Trakt API spec (2026) and everything works as expected.
+Files are written to `exports/`:
+
+- `letterboxd_history.csv`, or numbered parts for a large history export.
+- Every file contains `WatchedDate,tmdbID,imdbID,Title,Year,Rating10` headers.
+- Trakt's integer 1–10 ratings are written to Letterboxd's `Rating10` column;
+  watched-but-unrated movies have a blank value.
+- TV shows, seasons, and episodes are excluded.
+
+In GitHub Actions, the generated files are also available in the
+`letterboxd-ready-csvs` artifact. If an upload fails, screenshots are stored in
+the `letterboxd-upload-debug` artifact.
+
+## Privacy and credentials
+
+The Trakt profile must be public for the history and ratings endpoints to return
+data. No private Trakt account credential is needed. Treat the Letterboxd cookie
+values like passwords and store them only in a local environment or GitHub
+Secrets.
